@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import __version__, db, gh, report, statusline
-from .sources import actions, claude, codex, github
+from .sources import actions, claude, claude_usage, codex, github
 
-SOURCES = ("claude", "codex", "actions", "github")
+SOURCES = ("claude", "claude-usage", "codex", "actions", "github")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -70,6 +70,17 @@ def collect(conn, sources: list[str], github_months: int, quiet: bool = False) -
     if "claude" in sources:
         s = claude.ingest(conn)
         say(f"claude: ファイル {s['files']}、リクエスト +{s['requests']}、制限で断られた記録 +{s['rejects']}")
+    if "claude-usage" in sources:
+        if not claude_usage.available():
+            print("claude が見つからないので、claude-usage は飛ばす", file=sys.stderr)
+            status = 1
+        else:
+            try:
+                s = claude_usage.ingest(conn)
+                say(f"claude-usage: 消費率の観測 +{s['quota_samples']}")
+            except claude_usage.UsageError as e:
+                print(f"claude -p /usage から消費率を読めなかった:{e}", file=sys.stderr)
+                status = 1
     if "codex" in sources:
         s = codex.ingest(conn)
         say(f"codex: ファイル {s['files']}、リクエスト +{s['requests']}、消費率の観測 +{s['quota_samples']}")

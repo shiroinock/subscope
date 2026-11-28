@@ -99,12 +99,19 @@ def quota_section(conn: sqlite3.Connection, now: datetime) -> str:
     out = ["## クオータの消費率"]
     now_ts = now.timestamp()
     any_data = False
-    for service, window, label in (
+    extra = [
+        ("claude", w, f"Claude 7 日枠({w.removeprefix('seven_day_')})")
+        for (w,) in conn.execute(
+            "SELECT DISTINCT window FROM quota_samples WHERE service = 'claude' AND window LIKE 'seven\\_day\\_%' ESCAPE '\\'"
+        )
+    ]
+    for service, window, label in [
         ("claude", "seven_day", "Claude 7 日枠"),
+        *extra,
         ("claude", "five_hour", "Claude 5 時間枠"),
         ("codex", "primary", "Codex 主枠"),
         ("codex", "secondary", "Codex 副枠"),
-    ):
+    ]:
         ws = windows(conn, service, window)
         if not ws:
             continue
@@ -137,8 +144,8 @@ def quota_section(conn: sqlite3.Connection, now: datetime) -> str:
             out.append(table(["リセット", "最大の使用", "余らせた"], rows))
     if not windows(conn, "claude", "seven_day") and not windows(conn, "claude", "five_hour"):
         out.append(
-            "\n  Claude の消費率はまだ記録が無い。ステータスラインのコマンドから `subscope record-statusline` を"
-            "呼ぶと記録が始まる(README)。"
+            "\n  Claude の消費率はまだ記録が無い。`subscope collect` が `claude -p /usage` から読む。"
+            "定期的に回すと窓ごとの余りが分かる(README)。"
         )
     if not any_data and not windows(conn, "codex", "primary"):
         out.append("  Codex の消費率は `subscope collect` でログから読む。")

@@ -10,9 +10,10 @@ import unittest
 import zipfile
 from datetime import UTC, date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from subscope import db, report, statusline
-from subscope.sources import actions, claude, codex, github
+from subscope.sources import actions, claude, claude_usage, codex, github
 
 
 def memory_db() -> sqlite3.Connection:
@@ -182,6 +183,54 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(tuple(row), ("me/app", "7", 10, 20, 0.12))
 
 
+USAGE_TEXT = """You are currently using your subscription to power your Claude Code usage
+
+Current session: 5% used · resets Nov 29 at 6:39am (Asia/Tokyo)
+Current week (all models): 2% used · resets Dec 4 at 10:59pm (Asia/Tokyo)
+Current week (Fable): 0% used · resets Dec 4 at 11pm (Asia/Tokyo)
+
+What's contributing to your usage?
+Last 24h · 97 requests · 6 sessions
+  47%  See what fills your context · run /context
+"""
+
+
+class ClaudeUsageTest(unittest.TestCase):
+    now = datetime(2026, 11, 28, 17, 0, tzinfo=UTC)  # 2026-11-29 02:00 in Tokyo
+
+    def test_parse(self):
+        rows = claude_usage.parse(USAGE_TEXT, self.now)
+        tokyo = ZoneInfo("Asia/Tokyo")
+        self.assertEqual(
+            rows,
+            [
+                ("five_hour", 300, 5.0, int(datetime(2026, 11, 29, 6, 39, tzinfo=tokyo).timestamp())),
+                ("seven_day", 10080, 2.0, int(datetime(2026, 12, 4, 22, 59, tzinfo=tokyo).timestamp())),
+                ("seven_day_fable", 10080, 0.0, int(datetime(2026, 12, 4, 23, 0, tzinfo=tokyo).timestamp())),
+            ],
+        )
+
+    def test_reset_crosses_the_year(self):
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+        reset = claude_usage.parse_reset("Jan 3 at 9am (Asia/Tokyo)", now)
+        self.assertEqual(reset, int(datetime(2027, 1, 3, 9, 0, tzinfo=ZoneInfo("Asia/Tokyo")).timestamp()))
+
+    def test_reset_with_time_only_is_the_next_one(self):
+        reset = claude_usage.parse_reset("1am (Asia/Tokyo)", self.now)
+        self.assertEqual(reset, int(datetime(2026, 11, 30, 1, 0, tzinfo=ZoneInfo("Asia/Tokyo")).timestamp()))
+
+    def test_ingest_and_report(self):
+        conn = memory_db()
+        self.assertEqual(claude_usage.ingest(conn, USAGE_TEXT, self.now), {"quota_samples": 3})
+        text = report.build(conn, now=self.now)
+        self.assertIn("Claude 7 日枠(fable)", text)
+        self.assertIn("いま 5% 使用", text)
+
+    def test_unreadable_output(self):
+        with self.assertRaises(claude_usage.UsageError):
+            claude_usage.ingest(memory_db(), "something else", self.now)
+
+
 class GithubTest(unittest.TestCase):
     def test_recent_months_crosses_the_year(self):
         self.assertEqual(github.recent_months(date(2026, 2, 3), 3), [(2025, 12), (2026, 1), (2026, 2)])
@@ -215,7 +264,7 @@ class ReportTest(unittest.TestCase):
 
     def test_build_empty(self):
         text = report.build(memory_db(), now=datetime(2026, 11, 21, tzinfo=UTC))
-        self.assertIn("record-statusline", text)
+        self.assertIn("claude -p /usage", text)
 
 
 if __name__ == "__main__":

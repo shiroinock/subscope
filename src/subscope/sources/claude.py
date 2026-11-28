@@ -3,7 +3,7 @@
 - assistant の行の message.usage を、requestId ごとに 1 リクエストとして入れる。1 つの応答が複数の
   行(テキスト・ツール呼び出し)に分かれても、同じ requestId の usage は同じなので 1 回だけ数える。
 - 制限で断られたとき(rate_limit_info の status が rejected)を claude_rejects に入れる。
-- クオータの消費率はログに無い。ステータスラインの入力から statusline.record で取る。
+- クオータの消費率はログに無い。claude_usage(`claude -p "/usage"`)か statusline.record で取る。
 """
 
 from __future__ import annotations
